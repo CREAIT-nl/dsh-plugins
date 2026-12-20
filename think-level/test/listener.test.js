@@ -122,3 +122,153 @@ describe('agent/request', () => {
 		assert.equal(await send(undefined), undefined);
 	});
 });
+
+/**
+ * dsh 0.3 fixes provider, model and effort before `agent/request` runs and
+ * throws if the waterfall proposes a different effort, so there the table's
+ * level is recorded as the agent's own selection instead. These drive that
+ * path with a stub agent carrying the 0.3 `agent.model` API.
+ */
+describe('dsh 0.3 selection', () => {
+	/**
+	 * Mount the plugin and expose every lifecycle handler it registered.
+	 * @param defaults - the configured table.
+	 * @param options - `reasoning` per model, `config` to apply with instead of `{ defaults }`.
+	 * @returns `{ on, calls }`: `on(event)` is the handler registered for it.
+	 */
+	function mountAll(defaults, options = {}) {
+		const handlers = new Map();
+		const calls = [];
+		const llm = {
+			resolveModelInfo: async (provider, model) => {
+				calls.push(`${provider}/${model}`);
+				const reasoning = options.reasoning === undefined
+					? { efforts: LEVELS, defaultEffort: 'high' }
+					: options.reasoning[model];
+				return reasoning === undefined ? { id: model } : { id: model, reasoning };
+			},
+		};
+		const ctx = {
+			on: (event, fn) => { handlers.set(event, fn); return () => {}; },
+			get: (name) => (name === 'llm' ? llm : undefined),
+			inject: () => {},
+			effect: () => {},
+			emit: () => {},
+		};
+		apply(ctx, options.config ?? { defaults });
+		return { on: (event) => handlers.get(event), calls };
+	}
+
+	/** An agent whose selection is recorded the way `AgentModel` records it. */
+	function agent3(selection) {
+		const selected = [];
+		let current = selection;
+		return {
+			selected,
+			model: {
+				current: () => (current === undefined ? undefined : { ...current }),
+				select: (next) => { selected.push(next); current = { ...next }; },
+				move: (next) => { current = next; },
+			},
+		};
+	}
+
+	const ROW = [{ provider: 'dgx', model: 'v4', effort: 'low' }];
+
+	it('passes agent/request through untouched, since 0.3 would kill the turn over any change', async () => {
+		const { on, calls } = mountAll(ROW);
+		const agent = agent3({ provider: 'dgx', model: 'v4' });
+		const out = await on('agent/request')({ agent }, async () => CALL);
+		assert.deepEqual(out, CALL);
+		assert.deepEqual(calls, [], 'and does not even look the model up');
+	});
+
+	it('records the level as the selection when the agent starts running', async () => {
+		const { on } = mountAll(ROW);
+		const agent = agent3({ provider: 'dgx', model: 'v4' });
+		await on('agent/created')({ agent, source: { kind: 'fresh' } });
+		assert.deepEqual(agent.selected, [], 'creating or opening a session writes nothing');
+		on('agent/status')({ agent, status: 'running' });
+		assert.deepEqual(agent.selected, [{ provider: 'dgx', model: 'v4', reasoningEffort: 'low' }]);
+	});
+
+	it('catches up at the next step when the metadata was not known in time', async () => {
+		const { on } = mountAll(ROW);
+		const agent = agent3({ provider: 'dgx', model: 'v4' });
+		on('agent/status')({ agent, status: 'running' });
+		assert.deepEqual(agent.selected, [], 'the synchronous seam cannot wait for a round-trip');
+		const decision = { kind: 'enter', messages: [] };
+		assert.equal(await on('agent/pre-step')({ agent }, async () => decision), decision);
+		assert.deepEqual(agent.selected, [{ provider: 'dgx', model: 'v4', reasoningEffort: 'low' }]);
+	});
+
+	it('leaves an effort the session already chose alone', async () => {
+		const { on, calls } = mountAll(ROW);
+		const agent = agent3({ provider: 'dgx', model: 'v4', reasoningEffort: 'high' });
+		await on('agent/created')({ agent });
+		on('agent/status')({ agent, status: 'running' });
+		await on('agent/pre-step')({ agent }, async () => ({ kind: 'enter', messages: [] }));
+		assert.deepEqual(agent.selected, []);
+		assert.deepEqual(calls, []);
+	});
+
+	it('records nothing for a model with no row or a level the model does not publish', async () => {
+		for (const defaults of [[{ provider: 'dgx', model: 'other', effort: 'low' }], [{ provider: 'dgx', model: 'v4', effort: 'ultra' }]]) {
+			const { on } = mountAll(defaults);
+			const agent = agent3({ provider: 'dgx', model: 'v4' });
+			await on('agent/created')({ agent });
+			on('agent/status')({ agent, status: 'running' });
+			await on('agent/pre-step')({ agent }, async () => ({ kind: 'enter', messages: [] }));
+			assert.deepEqual(agent.selected, []);
+		}
+	});
+
+	it('does not record a level for a route the agent has already left', async () => {
+		const { on } = mountAll(ROW);
+		const agent = agent3({ provider: 'dgx', model: 'v4' });
+		const pending = on('agent/pre-step')({ agent }, async () => {
+			agent.model.move({ provider: 'dgx', model: 'other' });
+			return { kind: 'enter', messages: [] };
+		});
+		await pending;
+		assert.deepEqual(agent.selected, []);
+	});
+
+	it('is inert for a dsh 0.1 agent, which has no model API', async () => {
+		const { on } = mountAll(ROW);
+		const agent = { options: { provider: 'dgx', model: 'v4' } };
+		await on('agent/created')({ agent });
+		on('agent/status')({ agent, status: 'running' });
+		await on('agent/pre-step')({ agent }, async () => ({ kind: 'enter', messages: [] }));
+		on('agent/status')({});
+		await on('agent/created')();
+	});
+
+	it('survives an agent whose selection API throws', async () => {
+		const { on } = mountAll(ROW);
+		const agent = { model: { current: () => { throw new Error('boom'); }, select: () => { throw new Error('boom'); } } };
+		await on('agent/created')({ agent });
+		on('agent/status')({ agent, status: 'running' });
+		await on('agent/pre-step')({ agent }, async () => ({ kind: 'enter', messages: [] }));
+	});
+});
+
+describe('applied with a config parsed by this package\'s Config', () => {
+	it('reads the table through the volatile reference', async () => {
+		// Since schemastery 3.18.4 the editable field parses to a reference on
+		// either runtime, so a plain `config.defaults` read would see no table.
+		const { Config } = await import('../lib/config.js');
+		const handlers = new Map();
+		const llm = { resolveModelInfo: async (_p, model) => ({ id: model, reasoning: { efforts: LEVELS } }) };
+		const ctx = {
+			on: (event, fn) => { handlers.set(event, fn); return () => {}; },
+			get: (name) => (name === 'llm' ? llm : undefined),
+			inject: () => {},
+			effect: () => {},
+			emit: () => {},
+		};
+		apply(ctx, Config({ defaults: [{ provider: 'dgx', model: 'v4', effort: 'low' }] }));
+		const out = await handlers.get('agent/request')({}, async () => CALL);
+		assert.equal(out.reasoningEffort, 'low');
+	});
+});

@@ -66,7 +66,7 @@ done
 Then:
 
 ```sh
-pnpm test        # 756 tests across the seven packages
+pnpm test        # 628 tests across the seven packages
 ```
 
 Do not run `pnpm install` at the root — it would replace those symlinks with

@@ -1,7 +1,7 @@
 {
   "name": "@creait/dsh-think-level",
   "description": "Thinking level for DeepSeek Harness: a per provider/model default reasoning effort that also reaches subagents, plus one composer pill to change it for the session.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -13,6 +13,7 @@
   },
   "files": [
     "lib/index.js",
+    "lib/live-settings.js",
     "lib/config.js",
     "lib/global-default.js",
     "lib/pi-ai-levels.js",
@@ -42,8 +43,8 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-settings": "^0.1.0-rc.6",
-    "@deepseek-ai/schemastery": "~3.18.4"
+    "@deepseek-ai/schemastery": "~3.18.4",
+    "yaml": "^2.8.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
