@@ -4,10 +4,14 @@
  * every request. Persisted by the dsh settings provider.
  */
 import z from '@deepseek-ai/schemastery';
-import { settingsNamespace } from '@deepseek-ai/dsh-settings';
+/** Settings namespace of the generation-concurrency capability on dsh 0.1. */
+export const GENLIMIT_SETTINGS_NAMESPACE = 'dsh-gen-limit';
 
-/** Settings namespace of the generation-concurrency capability. */
-export const GENLIMIT_SETTINGS_NAMESPACE = settingsNamespace('dsh-gen-limit');
+/**
+ * The profile entry id `cordis.patch.yml` inserts. dsh 0.3 keys settings forms
+ * by it instead of by a plugin-owned namespace.
+ */
+export const GENLIMIT_ENTRY_ID = 'gen-limit';
 
 /** One per-provider/model concurrency limit. max === -1 means unlimited (absent rows default to -1). */
 export const LimitEntry = z.object({
@@ -22,9 +26,15 @@ export const DEFAULT_QUEUE_TIMEOUT_MS = 120_000;
 /** How many requests may be waiting on one provider/model before the door shuts. */
 export const DEFAULT_MAX_QUEUED = 64;
 
-/** Schemastery schema, validated + persisted by the dsh settings provider. */
+/**
+ * Schemastery schema, validated + persisted by the dsh settings provider.
+ *
+ * Every field is `.volatile()`: on dsh 0.3 only volatile fields are editable
+ * through settings, and an edit is committed into the running plugin instead of
+ * remounting it, which would drop every queued request. See `./live-settings.js`.
+ */
 export const Config = z.object({
-    limits: z.array(LimitEntry).default([]),
+    limits: z.array(LimitEntry).default([]).volatile(),
     // At capacity a request now WAITS rather than failing, but not forever: an
     // unbounded wait is a hang, and a hang is worse than the error it replaced
     // because nothing says why. When the wait runs out the old
@@ -32,11 +42,11 @@ export const Config = z.object({
     // is exactly the behaviour it replaced. 0 disables the timeout — waits
     // become unbounded, which is reasonable ONLY for a batch-only deployment
     // with nobody sitting in front of it.
-    queueTimeoutMs: z.number().step(1).default(DEFAULT_QUEUE_TIMEOUT_MS),
+    queueTimeoutMs: z.number().step(1).default(DEFAULT_QUEUE_TIMEOUT_MS).volatile(),
     // Backpressure. Every waiter is a live request held in memory, so a queue
     // with no bound in front of a slow backend is a leak that presents as a
     // hang. Past this many, refuse at the door.
-    maxQueued: z.number().step(1).default(DEFAULT_MAX_QUEUED),
+    maxQueued: z.number().step(1).default(DEFAULT_MAX_QUEUED).volatile(),
 });
 
 /** Schema defaults, re-read for hand-built test contexts. */

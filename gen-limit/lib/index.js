@@ -30,9 +30,9 @@
  * already-configured `streamIdleTimeoutMs` down to the socket, where undici's
  * five-minute default would otherwise overrule it.
  */
-import { installSettingsSection } from '@deepseek-ai/dsh-settings';
 import { CapacityTimeout, makeSlotQueue } from './queue.js';
 import { Config, GENLIMIT_SETTINGS_NAMESPACE, resolveConfig } from './config.js';
+import { installLiveSettings, plainConfig } from './live-settings.js';
 import { makeSettingsRoutes } from './settings-routes.js';
 import { installTransportTimeouts } from './transport.js';
 
@@ -44,6 +44,12 @@ export const inject = [];
 
 /** Settings namespace of this capability. */
 export { GENLIMIT_SETTINGS_NAMESPACE } from './config.js';
+
+/**
+ * The row's schema. dsh 0.3 builds the settings form from this export — without
+ * it the entry is "not configurable" and every write is refused.
+ */
+export { Config };
 
 /** Error code for a capacity rejection. */
 const CAPACITY_CODE = 'GEN_CAPACITY_EXCEEDED';
@@ -85,7 +91,7 @@ function capacityMessage(what, provider, model, max, busy) {
  */
 export function apply(ctx, config) {
     /** provider\0model -> max; built from the current source on every resolve. */
-    let current = () => config ?? {};
+    let current = () => plainConfig(config ?? {});
     const resolve = () => resolveConfig(current());
     /** provider\0model -> Set<sessionId> of sessions currently generating. */
     const active = new Map();
@@ -231,7 +237,7 @@ export function apply(ctx, config) {
         queue.refresh();
     };
 
-    installSettingsSection(ctx, GENLIMIT_SETTINGS_NAMESPACE, Config, config ?? {}, {
+    installLiveSettings(ctx, GENLIMIT_SETTINGS_NAMESPACE, Config, config ?? {}, {
         setSource: (source) => { current = source; sync(); },
         onChange: sync,
     });

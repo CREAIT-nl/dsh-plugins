@@ -15,7 +15,14 @@
  *   GET  /api/dsh-gen-limit/catalog -> { providers: [{id,name}], models: { [provider]: [{id,name}] } }
  *   GET  /api/dsh-gen-limit/stats  -> { entries: [{provider, model, active, waiting}] }
  */
-import { GENLIMIT_SETTINGS_NAMESPACE } from './config.js';
+import { GENLIMIT_ENTRY_ID, GENLIMIT_SETTINGS_NAMESPACE } from './config.js';
+import { settingsFormId } from './live-settings.js';
+
+/** This package's settings form on whichever runtime is serving it. */
+function descriptorOf(settings) {
+    const id = settingsFormId(settings, GENLIMIT_SETTINGS_NAMESPACE, GENLIMIT_ENTRY_ID);
+    return settings.describe({ redactSecrets: true }).find((candidate) => String(candidate.ns) === id);
+}
 
 /** The single route family prefix. */
 export const CONFIG_ROUTE = '/api/dsh-gen-limit/config';
@@ -70,9 +77,7 @@ async function readJsonBody(req) {
 function viewOf(ctx) {
     const settings = ctx.get('settings', false);
     if (settings === undefined) return { status: 'unavailable', writable: false };
-    const descriptor = settings
-        .describe({ redactSecrets: true })
-        .find((candidate) => String(candidate.ns) === GENLIMIT_SETTINGS_NAMESPACE);
+    const descriptor = descriptorOf(settings);
     if (descriptor === undefined) return { status: 'unavailable', writable: settings.writable };
     return {
         status: 'ready',
@@ -163,7 +168,7 @@ export function makeSettingsRoutes(ctx, resolve, activeThunk, llm, queue) {
                 }
                 try {
                     // Replace the whole `limits` array atomically against the current revision.
-                    const descriptor = settings.describe({ redactSecrets: true }).find((c) => String(c.ns) === GENLIMIT_SETTINGS_NAMESPACE);
+                    const descriptor = descriptorOf(settings);
                     const current = (descriptor?.value?.limits ?? []);
                     const patch = {};
                     if (hasLimits && JSON.stringify(current) !== JSON.stringify(checked.limits)) patch.limits = checked.limits;
@@ -174,7 +179,7 @@ export function makeSettingsRoutes(ctx, resolve, activeThunk, llm, queue) {
                     if (timeout.value !== undefined && descriptor?.user?.queueTimeoutMs !== timeout.value) patch.queueTimeoutMs = timeout.value;
                     if (queued.value !== undefined && descriptor?.user?.maxQueued !== queued.value) patch.maxQueued = queued.value;
                     if (Object.keys(patch).length > 0) {
-                        await settings.update(GENLIMIT_SETTINGS_NAMESPACE, patch, descriptor?.revision);
+                        await settings.update(settingsFormId(settings, GENLIMIT_SETTINGS_NAMESPACE, GENLIMIT_ENTRY_ID), patch, descriptor?.revision);
                     }
                     writeJson(res, 200, viewOf(ctx));
                 } catch (error) {
