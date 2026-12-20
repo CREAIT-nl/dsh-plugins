@@ -36,7 +36,8 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.18.4",
-    "undici": "^8.10.0"
+    "undici": "^8.10.0",
+    "yaml": "^2.8.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",

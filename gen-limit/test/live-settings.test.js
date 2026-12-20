@@ -11,7 +11,11 @@ import { describe, it } from 'node:test';
 
 import { Config, GENLIMIT_ENTRY_ID, GENLIMIT_SETTINGS_NAMESPACE, resolveConfig } from '../lib/config.js';
 import { apply } from '../lib/index.js';
-import { installLiveSettings, isVolatileRef, plainConfig, settingsFormId } from '../lib/live-settings.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { adoptLegacySection, installLiveSettings, isVolatileRef, plainConfig, settingsFormId } from '../lib/live-settings.js';
 
 /** A volatile reference the way cosmokit builds one, with a setter for the test. */
 function ref(initial) {
@@ -150,5 +154,87 @@ describe('the limiter, applied with a config dsh 0.3 parsed', () => {
 		assert.equal(second.value?.reason?.failure?.code, 'GEN_CAPACITY_EXCEEDED');
 		release();
 		await first.return?.();
+	});
+});
+
+/**
+ * dsh 0.3 imports `settings.yaml` into entries named like its sections, and the
+ * section here is `dsh-gen-limit` while the entry is `gen-limit`, so the values
+ * would be stranded in `settings.yaml.imported` without this.
+ */
+describe('adoptLegacySection', () => {
+	const LEGACY = [
+		'dsh-gen-limit:',
+		'  limits:',
+		'    - { provider: dgx, model: m, max: 3 }',
+		'  maxQueued: 7',
+		'  retired: true',
+		'other-plugin:',
+		'  x: 1',
+		'',
+	].join('\n');
+
+	/** A dsh 0.3 settings service holding one form, recording writes. */
+	function forms(user) {
+		const writes = [];
+		return {
+			writes,
+			describe: () => [{ ns: GENLIMIT_ENTRY_ID, revision: 4, user, value: { limits: [], queueTimeoutMs: 1, maxQueued: 1 } }],
+			update: async (ns, patch, revision) => { writes.push({ ns, patch, revision }); },
+		};
+	}
+
+	function home(files) {
+		const dir = mkdtempSync(join(tmpdir(), 'genlimit-home-'));
+		for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+		return dir;
+	}
+
+	it('adopts the section from the file dsh 0.3 renamed, editable keys only', async () => {
+		const dir = home({ 'settings.yaml.imported': LEGACY });
+		try {
+			const settings = forms(undefined);
+			const adopted = await adoptLegacySection(settings, dir, GENLIMIT_SETTINGS_NAMESPACE, GENLIMIT_ENTRY_ID);
+			assert.deepEqual(adopted, { limits: [{ provider: 'dgx', model: 'm', max: 3 }], maxQueued: 7 });
+			assert.deepEqual(settings.writes, [{ ns: GENLIMIT_ENTRY_ID, patch: adopted, revision: 4 }]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('reads settings.yaml when dsh 0.3 has not renamed it yet', async () => {
+		const dir = home({ 'settings.yaml': LEGACY });
+		try {
+			const settings = forms({});
+			assert.equal((await adoptLegacySection(settings, dir, GENLIMIT_SETTINGS_NAMESPACE, GENLIMIT_ENTRY_ID))?.maxQueued, 7);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('never overwrites values the entry already has', async () => {
+		const dir = home({ 'settings.yaml.imported': LEGACY });
+		try {
+			const settings = forms({ maxQueued: 2 });
+			assert.equal(await adoptLegacySection(settings, dir, GENLIMIT_SETTINGS_NAMESPACE, GENLIMIT_ENTRY_ID), undefined);
+			assert.deepEqual(settings.writes, []);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('does nothing without a file or without this section', async () => {
+		const empty = home({});
+		const foreign = home({ 'settings.yaml.imported': 'other-plugin:\n  x: 1\n' });
+		try {
+			for (const dir of [empty, foreign]) {
+				const settings = forms(undefined);
+				assert.equal(await adoptLegacySection(settings, dir, GENLIMIT_SETTINGS_NAMESPACE, GENLIMIT_ENTRY_ID), undefined);
+				assert.deepEqual(settings.writes, []);
+			}
+		} finally {
+			rmSync(empty, { recursive: true, force: true });
+			rmSync(foreign, { recursive: true, force: true });
+		}
 	});
 });

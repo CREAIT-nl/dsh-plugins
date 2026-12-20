@@ -22,6 +22,12 @@
  * installed independently.
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { Context } from '@deepseek-ai/cordis';
+import { parse } from 'yaml';
+
 /**
  * The brand cosmokit puts on a volatile reference. `Symbol.for`, so it is the
  * same symbol whichever copy of cosmokit built the reference.
@@ -84,6 +90,47 @@ function isUnloading(ctx) {
     return state === FIBER_UNLOADING || state === FIBER_DISPOSED;
 }
 
+/** Whether a settings section holds any value at all. */
+function hasValues(section) {
+    return typeof section === 'object' && section !== null && Object.keys(section).length > 0;
+}
+
+/**
+ * Carry a dsh 0.1 settings section over to this plugin's dsh 0.3 form, once.
+ *
+ * dsh 0.3 imports the old `$DSH_HOME/settings.yaml` itself, but writes each
+ * section into the entry *of the same id* and renames the file to
+ * `settings.yaml.imported`. These sections are named after the 0.1 namespace
+ * (`dsh-gen-limit`), not the entry id (`gen-limit`), so that import finds no
+ * entry, logs a warning, and the values survive only in the renamed file.
+ *
+ * This adopts the section from whichever of the two files exists, and only
+ * while the entry has no saved values of its own: after one adoption there are
+ * some, so a later boot never repeats it and a later edit is never undone. Keys
+ * the 0.3 form does not edit are dropped rather than failing the write.
+ * @param settings - the dsh 0.3 `settings` service.
+ * @param home - the harness home holding `settings.yaml`.
+ * @param ns - the dsh 0.1 namespace, the section's name.
+ * @param entryId - the profile entry id, the form's name.
+ * @returns the adopted values, or undefined when there was nothing to adopt.
+ */
+export async function adoptLegacySection(settings, home, ns, entryId) {
+    const descriptor = settings.describe({ redactSecrets: false }).find((row) => String(row.ns) === entryId);
+    if (descriptor === undefined || hasValues(descriptor.user)) return undefined;
+    for (const name of ['settings.yaml.imported', 'settings.yaml']) {
+        const path = join(home, name);
+        if (!existsSync(path)) continue;
+        const section = parse(readFileSync(path, 'utf8'))?.[ns];
+        if (!hasValues(section)) return undefined;
+        const editable = new Set(Object.keys(descriptor.value ?? {}));
+        const adopted = Object.fromEntries(Object.entries(section).filter(([key]) => editable.has(key)));
+        if (!hasValues(adopted)) return undefined;
+        await settings.update(entryId, adopted, descriptor.revision);
+        return adopted;
+    }
+    return undefined;
+}
+
 /**
  * Wire a plugin's settings so `hooks.setSource` always yields the live values.
  *
@@ -98,8 +145,10 @@ function isUnloading(ctx) {
  * @param schema - the plugin Config.
  * @param entry - the config the plugin was applied with.
  * @param hooks - `setSource(thunk)` and `onChange()`.
+ * @param entryId - the profile entry id; given, a dsh 0.1 section is adopted
+ *   into the dsh 0.3 form once (see {@link adoptLegacySection}).
  */
-export function installLiveSettings(ctx, ns, schema, entry, hooks) {
+export function installLiveSettings(ctx, ns, schema, entry, hooks, entryId) {
     const fromEntry = () => plainConfig(entry ?? {});
     hooks.setSource(fromEntry);
 
@@ -115,6 +164,19 @@ export function installLiveSettings(ctx, ns, schema, entry, hooks) {
             if (typeof settings.configure === 'function') {
                 sctx.effect(() => settings.configure({ auto: false }, ctx.fiber), `${ns}: settings page policy`);
             }
+            // The form exists once the loader has settled this entry, which is
+            // also when dsh 0.3 runs its own import of the file.
+            const loader = ctx[Context.root]?.loader;
+            if (entryId === undefined || typeof loader?.await !== 'function') return;
+            sctx.inject(['profileContext'], (pctx) => {
+                loader
+                    .await()
+                    .then(() => adoptLegacySection(settings, pctx.profileContext.home, ns, entryId))
+                    .then((adopted) => {
+                        if (adopted !== undefined) ctx.logger?.info?.(`${ns}: adopted dsh 0.1 settings into entry ${entryId}`);
+                    })
+                    .catch((error) => ctx.logger?.warn?.(`${ns}: dsh 0.1 settings not adopted: ${String(error)}`));
+            });
             return;
         }
         // Plain values as the base: the package's own schemastery wraps

@@ -31,7 +31,7 @@
  * five-minute default would otherwise overrule it.
  */
 import { CapacityTimeout, makeSlotQueue } from './queue.js';
-import { Config, GENLIMIT_SETTINGS_NAMESPACE, resolveConfig } from './config.js';
+import { Config, GENLIMIT_ENTRY_ID, GENLIMIT_SETTINGS_NAMESPACE, resolveConfig } from './config.js';
 import { installLiveSettings, plainConfig } from './live-settings.js';
 import { makeSettingsRoutes } from './settings-routes.js';
 import { installTransportTimeouts } from './transport.js';
@@ -240,7 +240,7 @@ export function apply(ctx, config) {
     installLiveSettings(ctx, GENLIMIT_SETTINGS_NAMESPACE, Config, config ?? {}, {
         setSource: (source) => { current = source; sync(); },
         onChange: sync,
-    });
+    }, GENLIMIT_ENTRY_ID);
 
     // A slot that frees after minutes of waiting is only useful if the stream
     // that finally gets it is allowed to be quiet for that long. Nothing new to
