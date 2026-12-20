@@ -236,6 +236,15 @@ describe('the preset', () => {
 		assert.doesNotMatch(persona, /^\s+text: /m);
 	});
 
+	// The persona renders against a fixed variable table — `provider` and
+	// `model` on dsh 0.3. Any other `{{name}}` boots cleanly, reaches the
+	// picker, and then fails every turn with `unknown prompt variable`.
+	it('uses only the prompt variables dsh registers', () => {
+		const persona = preset.slice(preset.indexOf('- id: persona'), preset.indexOf('- id: agent-instructions'));
+		const used = [...persona.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]);
+		assert.deepEqual(used.filter((name) => !['provider', 'model'].includes(name)), []);
+	});
+
 	// dsh no longer reads `$DSH_HOME/.agent-presets`, so the preset has to reach
 	// the picker as a declaration row. A directory-form preset would install
 	// cleanly and never appear — the failure this test exists to catch.

@@ -56,8 +56,11 @@
               # required `prefix` section and an optional `suffix`, and the old
               # field name now fails schema validation — which rejects the whole
               # preset mount, so the mode vanishes from the picker.
+              # Only `provider` and `model` are registered prompt variables on dsh 0.3;
+              # any other placeholder (the old `cwd` one) fails every turn with
+              # `unknown prompt variable`. The shipped presets dropped `cwd` too.
               prefix: >-
-                You are a research agent powered by the {{model}} model, working in {{cwd}}.
+                You are a research agent powered by the {{model}} model.
 
                 Your job is to produce research someone can act on, and the standard for
                 that is not fluency — it is whether every claim traces to something you
