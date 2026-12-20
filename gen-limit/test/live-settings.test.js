@@ -238,3 +238,68 @@ describe('adoptLegacySection', () => {
 		}
 	});
 });
+
+/**
+ * dsh 0.1 hands back this package's own Config parse as the namespace value,
+ * and schemastery 3.18.4 makes its volatile fields references, which serialize
+ * as `{}`. The route has to unwrap them for reads and for its change checks.
+ */
+describe('config route on dsh 0.1', () => {
+	function routeCtx(settings) {
+		return { get: (name) => (name === 'settings' ? settings : undefined) };
+	}
+
+	function response() {
+		return {
+			status: 0,
+			body: '',
+			writeHead(status) { this.status = status; return this; },
+			setHeader() {},
+			end(body) { this.body = body ?? ''; },
+		};
+	}
+
+	function request(method, body) {
+		const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))];
+		return {
+			method,
+			socket: { remoteAddress: '127.0.0.1' },
+			headers: { host: '127.0.0.1:3080', 'content-type': 'application/json' },
+			async *[Symbol.asyncIterator]() { yield* chunks; },
+			on() { return this; },
+		};
+	}
+
+	function legacy() {
+		const parsed = new Config({ limits: [{ provider: 'dgx', model: 'm', max: 2 }], maxQueued: 4 });
+		const writes = [];
+		return {
+			writes,
+			writable: true,
+			register() {},
+			describe: () => [{ ns: GENLIMIT_SETTINGS_NAMESPACE, revision: 1, value: parsed, user: parsed }],
+			update: async (ns, patch, revision) => { writes.push({ ns, patch, revision }); },
+		};
+	}
+
+	it('serves plain values, not references', async () => {
+		const { makeSettingsRoutes, CONFIG_ROUTE } = await import('../lib/settings-routes.js');
+		const settings = legacy();
+		const route = makeSettingsRoutes(routeCtx(settings), () => ({}), () => [], undefined, undefined).find((r) => r.path === CONFIG_ROUTE);
+		const res = response();
+		await route.handler(request('GET'), res);
+		const view = JSON.parse(res.body);
+		assert.deepEqual(view.value.limits, [{ provider: 'dgx', model: 'm', max: 2 }]);
+		assert.equal(view.value.maxQueued, 4);
+	});
+
+	it('writes nothing when a post repeats the current values', async () => {
+		const { makeSettingsRoutes, CONFIG_ROUTE } = await import('../lib/settings-routes.js');
+		const settings = legacy();
+		const route = makeSettingsRoutes(routeCtx(settings), () => ({}), () => [], undefined, undefined).find((r) => r.path === CONFIG_ROUTE);
+		const res = response();
+		await route.handler(request('POST', { limits: [{ provider: 'dgx', model: 'm', max: 2 }], maxQueued: 4 }), res);
+		assert.equal(res.status, 200, res.body);
+		assert.deepEqual(settings.writes, []);
+	});
+});

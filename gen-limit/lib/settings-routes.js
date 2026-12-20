@@ -16,7 +16,7 @@
  *   GET  /api/dsh-gen-limit/stats  -> { entries: [{provider, model, active, waiting}] }
  */
 import { GENLIMIT_ENTRY_ID, GENLIMIT_SETTINGS_NAMESPACE } from './config.js';
-import { settingsFormId } from './live-settings.js';
+import { plainConfig, settingsFormId } from './live-settings.js';
 
 /** This package's settings form on whichever runtime is serving it. */
 function descriptorOf(settings) {
@@ -79,11 +79,13 @@ function viewOf(ctx) {
     if (settings === undefined) return { status: 'unavailable', writable: false };
     const descriptor = descriptorOf(settings);
     if (descriptor === undefined) return { status: 'unavailable', writable: settings.writable };
+    // On dsh 0.1 the namespace's resolved value is this package's own Config
+    // parse, so its volatile fields are references that serialize as `{}`.
     return {
         status: 'ready',
-        value: descriptor.value,
-        ...(descriptor.base === undefined ? {} : { base: descriptor.base }),
-        ...(descriptor.user === undefined ? {} : { user: descriptor.user }),
+        value: plainConfig(descriptor.value),
+        ...(descriptor.base === undefined ? {} : { base: plainConfig(descriptor.base) }),
+        ...(descriptor.user === undefined ? {} : { user: plainConfig(descriptor.user) }),
         writable: settings.writable,
         revision: descriptor.revision,
     };
@@ -169,15 +171,17 @@ export function makeSettingsRoutes(ctx, resolve, activeThunk, llm, queue) {
                 try {
                     // Replace the whole `limits` array atomically against the current revision.
                     const descriptor = descriptorOf(settings);
-                    const current = (descriptor?.value?.limits ?? []);
+                    const value = plainConfig(descriptor?.value);
+                    const user = plainConfig(descriptor?.user);
+                    const current = (value?.limits ?? []);
                     const patch = {};
                     if (hasLimits && JSON.stringify(current) !== JSON.stringify(checked.limits)) patch.limits = checked.limits;
                     // Compare against the USER layer, not the merged value: with a
                     // roster-seeded base, re-posting the seeded number would look
                     // unchanged and leave the user layer empty, so a later change to
                     // the seed would silently move a setting the user had pinned.
-                    if (timeout.value !== undefined && descriptor?.user?.queueTimeoutMs !== timeout.value) patch.queueTimeoutMs = timeout.value;
-                    if (queued.value !== undefined && descriptor?.user?.maxQueued !== queued.value) patch.maxQueued = queued.value;
+                    if (timeout.value !== undefined && user?.queueTimeoutMs !== timeout.value) patch.queueTimeoutMs = timeout.value;
+                    if (queued.value !== undefined && user?.maxQueued !== queued.value) patch.maxQueued = queued.value;
                     if (Object.keys(patch).length > 0) {
                         await settings.update(settingsFormId(settings, GENLIMIT_SETTINGS_NAMESPACE, GENLIMIT_ENTRY_ID), patch, descriptor?.revision);
                     }
