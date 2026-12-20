@@ -2,6 +2,24 @@
 
 The backend DeepSeek Harness's `web_fetch` tool is missing.
 
+## On dsh 0.3: name the provider, or it never runs
+
+dsh 0.3 ships a fetch provider of its own, `http` (`@deepseek-ai/dsh-web-fetch-http`),
+and `dsh-base` selects it with `web.fetchProvider: http`. This package still
+mounts and registers `local` there, but nothing calls it — and `http` has none of
+the guards below: on 0.3.0-rc.4 it fetched `http://127.0.0.1/` without complaint.
+To put the guard in front of `web_fetch`, select it in your profile patch:
+
+```yaml
+- id: web
+  config:
+    fetchProvider: local
+```
+
+`config:` replaces the row's config wholesale, so restate any other `web` keys
+you set. The rest of this README describes dsh 0.1/0.2, where no fetch provider
+shipped and `local` was selected on its own.
+
 ## Why this exists
 
 `@deepseek-ai/dsh-tool-web` already implements the entire model-facing `web_fetch`
@@ -101,7 +119,7 @@ network — a LAN wiki, an internal dashboard:
 ```yaml
 - id: web-fetch
   config:
-    allowHosts: ['wiki.lan', 'dashboard.lan']
+    allowHosts: ['intranet.example', 'status.example']
 ```
 
 ## Known limitation: DNS rebinding
