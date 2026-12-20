@@ -25,8 +25,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Context } from '@deepseek-ai/cordis';
 import { parse } from 'yaml';
+
+/**
+ * Where cordis keeps the root context on a context. `Symbol.for`, so the key is
+ * the same whichever copy of cordis built the context: the host's, not this
+ * package's own (older ones do not export `Context.root` at all).
+ */
+const CORDIS_ROOT = Symbol.for('cordis.root');
 
 /**
  * The brand cosmokit puts on a volatile reference. `Symbol.for`, so it is the
@@ -166,7 +172,7 @@ export function installLiveSettings(ctx, ns, schema, entry, hooks, entryId) {
             }
             // The form exists once the loader has settled this entry, which is
             // also when dsh 0.3 runs its own import of the file.
-            const loader = ctx[Context.root]?.loader;
+            const loader = ctx[CORDIS_ROOT]?.loader;
             if (entryId === undefined || typeof loader?.await !== 'function') return;
             sctx.inject(['profileContext'], (pctx) => {
                 loader

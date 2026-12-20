@@ -152,6 +152,14 @@ The watcher, the settings provider and the live-reload seam are pre-1.0
 internal dsh surfaces with no compatibility guarantee. `peerDependencies` pins
 the versions this was built against; a harness upgrade can move them.
 
+Runs on dsh 0.1 through 0.3. On 0.3 the settings are the `to-english` profile
+entry's own config, written to the profile's `cordis.patch.yml`, and the first
+0.3 boot carries the old `dsh-to-english` section of `settings.yaml` over to it
+once (dsh 0.3's own import matches sections to entries by name, finds no
+`dsh-to-english` entry, and would leave it in `settings.yaml.imported`). The
+live reload re-applies a translated plugin with the config cordis keeps on
+`fiber._config` (4.0, dsh 0.1) or `fiber.config` (4.2, dsh 0.3).
+
 Translation is a model call, so it is not deterministic. In the segment path a
 line that fails its check is left in Chinese and counted in the report. In the
 whole-file path a file that fails its parser three times is abandoned and falls
