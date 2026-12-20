@@ -11,8 +11,15 @@
  *
  * Loopback-only, mirroring the gen-limit settings-route pattern.
  */
-import { TO_ENGLISH_SETTINGS_NAMESPACE } from './config.js';
+import { TO_ENGLISH_ENTRY_ID, TO_ENGLISH_SETTINGS_NAMESPACE } from './config.js';
+import { plainConfig, settingsFormId } from './live-settings.js';
 import { clampRadius } from './translate.js';
+
+/** This package's settings form on whichever runtime is serving it. */
+function descriptorOf(settings) {
+  const id = settingsFormId(settings, TO_ENGLISH_SETTINGS_NAMESPACE, TO_ENGLISH_ENTRY_ID);
+  return settings.describe({ redactSecrets: true }).find((candidate) => String(candidate.ns) === id);
+}
 
 /** The single route family prefix. */
 export const CONFIG_ROUTE = '/api/dsh-to-english/config';
@@ -65,15 +72,15 @@ async function readJsonBody(req) {
 function viewOf(ctx) {
   const settings = ctx.get('settings', false);
   if (settings === undefined) return { status: 'unavailable', writable: false };
-  const descriptor = settings
-    .describe({ redactSecrets: true })
-    .find((candidate) => String(candidate.ns) === TO_ENGLISH_SETTINGS_NAMESPACE);
+  const descriptor = descriptorOf(settings);
   if (descriptor === undefined) return { status: 'unavailable', writable: settings.writable };
+  // On dsh 0.1 the namespace's resolved value is this package's own Config
+  // parse, so its volatile fields are references that serialize as `{}`.
   return {
     status: 'ready',
-    value: descriptor.value,
-    ...(descriptor.base === undefined ? {} : { base: descriptor.base }),
-    ...(descriptor.user === undefined ? {} : { user: descriptor.user }),
+    value: plainConfig(descriptor.value),
+    ...(descriptor.base === undefined ? {} : { base: plainConfig(descriptor.base) }),
+    ...(descriptor.user === undefined ? {} : { user: plainConfig(descriptor.user) }),
     writable: settings.writable,
     revision: descriptor.revision,
   };
@@ -114,8 +121,8 @@ export function makeRoutes(ctx, llm, translateOne, statusOf) {
         if ('translateEverything' in body) patch.translateEverything = body.translateEverything !== false;
         if (Object.keys(patch).length === 0) { writeJson(res, 400, { error: 'invalid payload: expected enabled, provider, model, prompt, rewriteRadius or translateEverything' }); return; }
         try {
-          const descriptor = settings.describe({ redactSecrets: true }).find((c) => String(c.ns) === TO_ENGLISH_SETTINGS_NAMESPACE);
-          await settings.update(TO_ENGLISH_SETTINGS_NAMESPACE, patch, descriptor?.revision);
+          const descriptor = descriptorOf(settings);
+          await settings.update(settingsFormId(settings, TO_ENGLISH_SETTINGS_NAMESPACE, TO_ENGLISH_ENTRY_ID), patch, descriptor?.revision);
           writeJson(res, 200, viewOf(ctx));
         } catch (error) {
           writeJson(res, 409, { error: `write failed: ${String(error)}` });
