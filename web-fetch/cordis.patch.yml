@@ -3,10 +3,10 @@
 # field); activate with `dsh plugin --profile <name> add @creait/dsh-web-fetch`.
 #
 # The row registers the guarded `local` fetch provider with `ctx.web` and does
-# nothing else — no tool, no prompt section, nothing the model can see. dsh
-# ships no fetch provider of its own, so `local` is normally the only one
-# registered and the seam selects it without being told. Name it explicitly
-# only if something else registers a second one:
+# nothing else — no tool, no prompt section, nothing the model can see. On
+# dsh 0.1/0.2 no fetch provider ships, so `local` is the only one registered
+# and the seam selects it without being told. dsh 0.3 ships its own (`http`)
+# and dsh-base selects it, so there `local` runs only once you name it:
 #
 #   - id: web
 #     config:
