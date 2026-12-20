@@ -1,7 +1,7 @@
 {
   "name": "@creait/dsh-to-english",
   "description": "Automatically rewrite market-downloaded plugins' Chinese copy/prompts into natural English, using a model you already have configured — once at install, then live-reloaded.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -14,6 +14,7 @@
   "files": [
     "lib/index.js",
     "lib/config.js",
+    "lib/live-settings.js",
     "lib/translate.js",
     "lib/wholefile.js",
     "lib/reload.js",
@@ -28,7 +29,7 @@
     },
     "client": {
       "inject": [
-        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-remotes"
       ],
@@ -36,13 +37,13 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-settings": "^0.1.0-rc.6",
-    "@deepseek-ai/schemastery": "^3.18.1",
-    "chokidar": "^4.0.0"
+    "@deepseek-ai/schemastery": "~3.18.4",
+    "chokidar": "^4.0.0",
+    "yaml": "^2.8.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-llm": "^0.1.0-rc.6"
+    "@deepseek-ai/dsh-llm": ">=0.1.0-rc.6 <0.4.0"
   },
   "license": "MIT",
   "engines": {

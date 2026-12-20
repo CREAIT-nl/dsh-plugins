@@ -278,6 +278,11 @@ has to volunteer the call, so say so in the recall primer's instruction.
 - Hook handlers are **trusted host configuration**, exactly like Claude Code
   hooks: they run with the harness's authority. Only enable them in a profile you
   control.
+- Runs on dsh 0.1 through 0.3. dsh 0.2 changed two contracts hookkit touches:
+  `ctx.tools.execute` takes a batch of `tool-call` blocks instead of one call,
+  and an injected message names its producer (`plugin:hookkit`) instead of the
+  retired shared `plugin` kind, which dsh 0.3's session log refuses. hookkit
+  reads which one the host speaks from the `@deepseek-ai/dsh-llm` exports.
 
 ## Develop
 

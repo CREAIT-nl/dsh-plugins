@@ -21,13 +21,14 @@
  *     without a restart. The market hot-mounts the Chinese version first; we
  *     replace it.
  *
- * Config is persisted through the dsh settings provider (`dsh-to-english`
- * namespace). The web settings section reads/writes it via plugin-owned
+ * Config is persisted through the dsh settings provider: the `dsh-to-english`
+ * namespace on dsh 0.1, the `to-english` profile entry on dsh 0.3 (see
+ * `./live-settings.js`). The web settings section reads/writes it via plugin-owned
  * loopback routes, and lists the live providers/models from the `llm` service.
  */
 import { join } from 'node:path';
-import { installSettingsSection } from '@deepseek-ai/dsh-settings';
-import { Config, TO_ENGLISH_SETTINGS_NAMESPACE, resolveConfig } from './config.js';
+import { Config, TO_ENGLISH_ENTRY_ID, TO_ENGLISH_SETTINGS_NAMESPACE, resolveConfig } from './config.js';
+import { installLiveSettings, plainConfig } from './live-settings.js';
 import { translatePackage } from './translate.js';
 import { reloadPackageByName } from './reload.js';
 import { watchForNewPlugins, resolveProfileDir } from './watcher.js';
@@ -43,6 +44,12 @@ export const inject = [];
 export { TO_ENGLISH_SETTINGS_NAMESPACE } from './config.js';
 
 /**
+ * The row's schema. dsh 0.3 builds the settings form from this export — without
+ * it the entry is "not configurable" and every write is refused.
+ */
+export { Config };
+
+/**
  * How long a translate+reload pipeline may run before it is abandoned. A
  * package is translated a line-range at a time, so a plugin with a Chinese
  * README is dozens of model calls rather than one — the old two-minute budget
@@ -56,27 +63,16 @@ const PIPELINE_TIMEOUT_MS = 900_000;
  * @param config - resolved plugin config (schema defaults applied by the loader).
  */
 export function apply(ctx, config = {}) {
-  // Settings namespace registration with consumer wiring (the gen-limit
-  // pattern): while a settings service exists, register the namespace with
-  // the composition entry as base and keep a live source thunk.
-  let current = resolveConfig(config);
-  const sync = () => {};
-  installSettingsSection(ctx, TO_ENGLISH_SETTINGS_NAMESPACE, Config, config ?? {}, {
-    setSource: (source) => { current = source(); },
-    onChange: sync,
-  });
-  const settingsOf = () => {
-    const settings = ctx.get?.('settings', false);
-    if (!settings) return current;
-    try {
-      const descriptor = settings
-        .describe({ redactSecrets: true })
-        .find((candidate) => String(candidate.ns) === TO_ENGLISH_SETTINGS_NAMESPACE);
-      return resolveConfig(descriptor?.value ?? current);
-    } catch {
-      return current;
-    }
-  };
+  // Live settings with consumer wiring (the gen-limit pattern): a source
+  // thunk that yields plain values on both dsh 0.1 (registered namespace) and
+  // dsh 0.3 (volatile references committed into `config` in place). Every read
+  // goes through it, so nothing caches a stale snapshot.
+  let current = () => plainConfig(config ?? {});
+  installLiveSettings(ctx, TO_ENGLISH_SETTINGS_NAMESPACE, Config, config ?? {}, {
+    setSource: (source) => { current = source; },
+    onChange: () => {},
+  }, TO_ENGLISH_ENTRY_ID);
+  const settingsOf = () => resolveConfig(current());
 
   // Live status for the settings section.
   const status = {
@@ -87,7 +83,7 @@ export function apply(ctx, config = {}) {
     lastRun: null,
   };
 
-  const profileDir = resolveProfileDir(ctx, config);
+  const profileDir = resolveProfileDir(ctx, plainConfig(config ?? {}));
   if (!profileDir) {
     ctx.logger?.warn?.('[dsh-to-english] could not resolve profile dir; watcher inactive');
   }

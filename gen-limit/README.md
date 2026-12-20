@@ -113,6 +113,16 @@ which a plugin cannot widen:
 compatibility guarantee. `peerDependencies` pins the versions this was
 built against; a harness upgrade can move them.
 
+Runs on dsh 0.1 through 0.3. The settings half is the part that moved: dsh 0.1
+had plugin-owned namespaces (`dsh-gen-limit`), dsh 0.3 keys the form by the
+profile entry id (`gen-limit`) and edits only `.volatile()` fields, written to
+the profile's `cordis.patch.yml`. `lib/live-settings.js` speaks both. On the
+first dsh 0.3 boot it also carries the old `dsh-gen-limit` section of
+`settings.yaml` over to the entry, once and only while the entry has no values
+of its own: dsh 0.3's own import matches sections to entries by name, finds no
+`dsh-gen-limit` entry, and would otherwise leave the limits behind in
+`settings.yaml.imported`.
+
 The transport half rests on the seam Node leaves for proxies: built-in `fetch`
 takes no per-call timeout options and reads its dispatcher from a global that
 `undici`'s `setGlobalDispatcher` writes. Verified on Node 25.8.1 with undici

@@ -80,6 +80,29 @@ reconfigured, the adapter changed its levels — has to cost the request nothing
 Model metadata is resolved once per model and re-resolved when the table is
 edited.
 
+### On dsh 0.3
+
+dsh 0.3 fixes provider, model and effort before `agent/request` runs and fails
+the step if that waterfall proposes a different effort, so the listener above
+would kill every turn it filled. There it passes requests through untouched and
+writes the table's level as the agent's own selection with
+`agent.model.select()` instead: `agent/created` resolves the model's levels
+ahead of time, `agent/status` → `running` fills a still-empty selection before
+the first step reads it, and `agent/pre-step` catches a route switched since.
+Subagents get the same treatment, so a child spawned on a model with no effort
+of its own still takes the table.
+
+The table itself moves too: dsh 0.3 has no plugin-owned settings namespaces, so
+it is the `defaults` field of the `think-level` profile entry, written to the
+profile's `cordis.patch.yml`. The first dsh 0.3 boot carries the old
+`dsh-think-level` section of `settings.yaml` over to it, once, because dsh 0.3's
+own import matches sections to entries by name and would leave it behind in
+`settings.yaml.imported`.
+
+The pill's "declare levels" cannot write a pi-ai route that a home patch or a
+`--patch` overlay defines: dsh 0.3's configuration editor refuses writes to
+rows it did not add. Declare those levels in that patch by hand.
+
 ### Who else writes the effort field
 
 Filling only an empty field is what keeps your own choice winning — but three

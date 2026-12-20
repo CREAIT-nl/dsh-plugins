@@ -1048,7 +1048,7 @@ export async function streamText(llm, selection, system, messages, maxTokens, si
   })) {
     if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') out += chunk.text;
     else if (chunk?.type === 'finish' && chunk.reason?.kind === 'error') {
-      throw new Error(`translation model error: ${chunk.reason.message ?? 'unknown'}`);
+      throw new Error(`translation model error: ${chunk.reason.failure?.message ?? chunk.reason.message ?? 'unknown'}`);
     }
   }
   return out;

@@ -83,9 +83,18 @@ function invalidateTree(internal, rootUrl) {
   } catch { /* ignore */ }
 }
 
+/**
+ * The raw config a fiber was mounted with: `_config` on cordis 4.0 (dsh 0.1),
+ * where `config` is the resolved value; `config` on cordis 4.2 (dsh 0.3), which
+ * dropped `_config` and keeps the raw input there.
+ */
+export function rawConfigOf(fiber) {
+  return '_config' in fiber ? fiber._config : fiber.config;
+}
+
 /** Re-attach a plugin to an old fiber's entry + config. */
 function reattach(plugin, oldFiber) {
-  const fiber = oldFiber.parent.registry.plugin(plugin, oldFiber._config, getOuterStack);
+  const fiber = oldFiber.parent.registry.plugin(plugin, rawConfigOf(oldFiber), getOuterStack);
   fiber.entry = oldFiber.entry;
   if (fiber.entry) fiber.entry.fiber = fiber;
   return fiber;

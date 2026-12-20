@@ -29,7 +29,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 
 import { Config, clip, compileHooks, matches, render } from './config.js';
-import { runHandler } from './handlers.js';
+import { MODERN_HOST, runHandler } from './handlers.js';
 
 /** Cordis plugin name used by loader diagnostics. */
 const name = 'hookkit';
@@ -42,7 +42,15 @@ const name = 'hookkit';
 const inject = ['tools', 'shell'];
 
 /** Marks messages this plugin authored, so the transcript attributes them. */
-const PLUGIN_SOURCE = { kind: 'plugin', plugin: 'hookkit' };
+/**
+ * Who injected a context message. dsh 0.1 tags plugin output with the shared
+ * `plugin` kind plus the plugin's name; from 0.2 there is no shared kind and the
+ * session log refuses one (`format v4 message requires a producer-owned source
+ * kind`), so the producer names itself. `plugin:hookkit` is the kind dsh 0.3's
+ * v3-to-v4 migration gives the messages an older hookkit wrote, so old and new
+ * sessions read the same.
+ */
+const PLUGIN_SOURCE = MODERN_HOST ? { kind: 'plugin:hookkit' } : { kind: 'plugin', plugin: 'hookkit' };
 
 /** Session events the `session/event` family forwards to hooks. */
 const SESSION_EVENTS = new Set([

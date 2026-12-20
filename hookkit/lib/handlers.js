@@ -9,12 +9,47 @@
  * @module @creait/dsh-hookkit/handlers
  */
 
-import { CallId } from '@deepseek-ai/dsh-llm';
+import * as llm from '@deepseek-ai/dsh-llm';
 
 import { renderDeep } from './config.js';
 
 /** Monotonic suffix so concurrent hook tool calls never collide on a call id. */
 let callSequence = 0;
+
+/**
+ * dsh 0.2 renamed `CallId` to `ToolCallId` in the same release that turned
+ * `ctx.tools.execute` into a batch call and retired the shared `plugin` message
+ * source kind, so the export that is present says which contracts the host
+ * speaks. Read off the namespace, because a named import of the missing one
+ * fails the whole module at link time.
+ */
+const MODERN_HOST = typeof llm.ToolCallId === 'function';
+const BATCH_TOOLS = MODERN_HOST;
+const brandCallId = MODERN_HOST ? llm.ToolCallId : llm.CallId;
+
+/**
+ * Run one tool call through `ctx.tools.execute`, on either contract.
+ *
+ * dsh 0.1 takes a single call and answers its result. dsh 0.2+ takes a batch
+ * (`calls` are model-shaped `tool-call` blocks whose `arguments` is the JSON
+ * string) and answers one `{ callId, result }` per call.
+ *
+ * @param tools - the `tools` service.
+ * @param call - `{ callId, name, args, agent, signal }`.
+ * @param batch - which contract to speak; defaults to the host's.
+ * @returns the call's `ToolExecutionResult`.
+ */
+async function invokeTool(tools, { callId, name, args, agent, signal }, batch = BATCH_TOOLS) {
+	if (!batch) return tools.execute({ callId, name, arguments: args, agent, signal });
+	const { results } = await tools.execute({
+		calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args ?? {}) }],
+		signal,
+		agent,
+	});
+	const settled = results.find((entry) => entry.callId === callId) ?? results[0];
+	if (settled === undefined) throw new Error(`no result for ${name}`);
+	return settled.result;
+}
 
 /**
  * Flatten a tool result's content blocks into plain text.
@@ -56,10 +91,10 @@ async function runToolHandler(ctx, hook, payload, signal) {
 	const args = renderDeep(hook.do.arguments, payload);
 	callSequence += 1;
 	try {
-		const result = await ctx.tools.execute({
-			callId: CallId(`hookkit:${hook.id}:${callSequence}`),
+		const result = await invokeTool(ctx.tools, {
+			callId: brandCallId(`hookkit:${hook.id}:${callSequence}`),
 			name,
-			arguments: args,
+			args,
 			agent: payload.__agent,
 			signal,
 		});
@@ -184,4 +219,4 @@ async function runHandler(ctx, hook, payload, signal) {
 	return runHttpHandler(hook, payload, signal);
 }
 
-export { publicPayload, runHandler, runHttpHandler, runShellHandler, runToolHandler, shellEnv, textOf };
+export { MODERN_HOST, invokeTool, publicPayload, runHandler, runHttpHandler, runShellHandler, runToolHandler, shellEnv, textOf };

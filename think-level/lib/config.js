@@ -21,10 +21,15 @@
  * @module @creait/dsh-think-level/config
  */
 import z from '@deepseek-ai/schemastery';
-import { settingsNamespace } from '@deepseek-ai/dsh-settings';
 
-/** Settings namespace of this capability. */
-export const THINK_LEVEL_SETTINGS_NAMESPACE = settingsNamespace('dsh-think-level');
+/** Settings namespace of this capability on dsh 0.1. */
+export const THINK_LEVEL_SETTINGS_NAMESPACE = 'dsh-think-level';
+
+/**
+ * The profile entry id `cordis.patch.yml` inserts. dsh 0.3 keys settings forms
+ * by it instead of by a plugin-owned namespace.
+ */
+export const THINK_LEVEL_ENTRY_ID = 'think-level';
 
 /** One row of the table: this provider's this model thinks at this effort. */
 export const DefaultEntry = z.object({
@@ -33,9 +38,17 @@ export const DefaultEntry = z.object({
 	effort: z.string(),
 });
 
-/** Schemastery schema, validated + persisted by the dsh settings provider. */
+/**
+ * Schemastery schema, validated + persisted by the dsh settings provider.
+ *
+ * `.volatile()`: on dsh 0.3 only volatile fields are editable through settings,
+ * and an edit is committed into the running plugin instead of remounting it.
+ * The parsed field is a reference read with `.get()` (on dsh 0.1 too, since
+ * schemastery 3.18.4), so every read goes through `plainConfig` — see
+ * `./live-settings.js`.
+ */
 export const Config = z.object({
-	defaults: z.array(DefaultEntry).default([]),
+	defaults: z.array(DefaultEntry).default([]).volatile(),
 });
 
 /** The empty table — no opinion about any model. */

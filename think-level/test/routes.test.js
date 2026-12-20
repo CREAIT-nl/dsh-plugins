@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { THINK_LEVEL_SETTINGS_NAMESPACE } from '../lib/config.js';
+import { Config, THINK_LEVEL_ENTRY_ID, THINK_LEVEL_SETTINGS_NAMESPACE } from '../lib/config.js';
 import { DEFAULT_EFFORTS, PI_AI_SETTINGS_NAMESPACE } from '../lib/pi-ai-levels.js';
 import {
 	CATALOG_ROUTE,
@@ -18,6 +18,7 @@ import {
 	LEVELS_ROUTE,
 	isLoopbackRequest,
 	makeSettingsRoutes,
+	rebaseOps,
 	validateDefaults,
 } from '../lib/settings-routes.js';
 
@@ -72,8 +73,13 @@ function publishedBy(efforts) {
 
 /**
  * Mount the routes over a stub settings service.
- * @param options - `defaults` seed, `writable`, `piAi` section, and whether
- *   pi-ai's validator refuses the write.
+ * @param options - `defaults` seed, `writable`, `piAi` section, whether
+ *   pi-ai's validator refuses the write, and the `runtime` to model: `'0.1'`
+ *   (default: a namespace provider with `register`, forms keyed by namespace)
+ *   or `'0.3'` (forms keyed by profile entry id). `volatileValue` serves the
+ *   table the way dsh 0.1 resolves it with this package's Config: as a
+ *   volatile reference. `configurable` is what `llm.listConfigurableProviders`
+ *   reports, and `piAiNs` the form pi-ai's settings live in.
  * @returns the route family plus the stub's state.
  */
 function mount(options = {}) {
@@ -81,17 +87,19 @@ function mount(options = {}) {
 		defaults: options.defaults ?? [], revision: 1, updates: [],
 		piAi: options.piAi, piRevision: 7, mutations: [],
 	};
+	const legacy = (options.runtime ?? '0.1') === '0.1';
 	const settings = {
 		writable: options.writable ?? true,
+		...(legacy ? { register: () => { throw new Error('not used by the routes'); } } : {}),
 		describe: () => [
 			{
-				ns: THINK_LEVEL_SETTINGS_NAMESPACE,
-				value: { defaults: state.defaults },
+				ns: legacy ? THINK_LEVEL_SETTINGS_NAMESPACE : THINK_LEVEL_ENTRY_ID,
+				value: options.volatileValue ? Config({ defaults: state.defaults }) : { defaults: state.defaults },
 				user: { defaults: state.defaults },
 				revision: state.revision,
 			},
 			...(state.piAi === undefined ? [] : [{
-				ns: PI_AI_SETTINGS_NAMESPACE,
+				ns: options.piAiNs ?? PI_AI_SETTINGS_NAMESPACE,
 				value: state.piAi,
 				user: state.piAi,
 				revision: state.piRevision,
@@ -115,6 +123,7 @@ function mount(options = {}) {
 	const llm = {
 		listProviders: async () => [{ id: 'dgx', name: 'DGX' }],
 		listModels: async () => [{ id: 'v4', name: 'V4' }],
+		...(options.configurable === undefined ? {} : { listConfigurableProviders: () => options.configurable }),
 	};
 	// Reads the declaration back, so a test can see the levels a write just
 	// created rather than a fixture asserting that it would have.
@@ -205,6 +214,25 @@ describe('routes', () => {
 		const { call, state } = mount({ defaults: rows });
 		await call(CONFIG_ROUTE, { method: 'POST', body: { defaults: rows } });
 		assert.deepEqual(state.updates, [], 'a no-op edit does not burn a revision');
+	});
+
+	it('reads and writes the profile entry\'s form on dsh 0.3', async () => {
+		const { call, state } = mount({ runtime: '0.3', defaults: [{ provider: 'dgx', model: 'v4', effort: 'high' }] });
+		const read = await call(CONFIG_ROUTE);
+		assert.equal(read.body.status, 'ready', 'the form is found under the entry id, not the 0.1 namespace');
+		assert.deepEqual(read.body.value.defaults, [{ provider: 'dgx', model: 'v4', effort: 'high' }]);
+		await call(CONFIG_ROUTE, { method: 'POST', body: { defaults: [] } });
+		assert.deepEqual(state.updates, [{ ns: THINK_LEVEL_ENTRY_ID, patch: { defaults: [] }, revision: 1 }]);
+	});
+
+	it('serves plain rows when dsh 0.1 resolved the table into a volatile reference', async () => {
+		// JSON would serialize the reference as `{}`, and the card would see no table.
+		const rows = [{ provider: 'dgx', model: 'v4', effort: 'high' }];
+		const { call, state } = mount({ defaults: rows, volatileValue: true });
+		const read = await call(CONFIG_ROUTE);
+		assert.deepEqual(read.body.value.defaults, rows);
+		await call(CONFIG_ROUTE, { method: 'POST', body: { defaults: rows } });
+		assert.deepEqual(state.updates, [], 'and the no-op check compares the rows, not the reference');
 	});
 
 	it('refuses a payload that names nothing, and a body that is not JSON', async () => {
@@ -327,10 +355,74 @@ describe('levels', () => {
 		assert.match(answer.body.error, /llm-pi-ai: provider "dgx"/);
 	});
 
+	it('writes a dict route of pi-ai where the llm service says it lives', async () => {
+		const { call, state } = mount({
+			runtime: '0.3',
+			piAi: DGX,
+			configurable: [
+				{ provider: 'deepseek', settingsNs: 'deepseek-api-key', settingsPath: [] },
+				{ provider: 'dgx', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'dgx'], declared: true },
+			],
+		});
+		const answer = await call(LEVELS_ROUTE, { url: LEVELS_ROUTE + query, method: 'POST', body: { efforts: DEFAULT_EFFORTS } });
+		assert.equal(answer.status, 200);
+		assert.equal(state.mutations[0].ns, 'llm-pi-ai');
+		assert.deepEqual(state.mutations[0].ops[0].path, ['providers', 'dgx', 'models']);
+	});
+
+	it('writes a dsh 0.3 pi-ai provider row at the root of its own form', async () => {
+		// A row's form holds one profile at its root, not a `providers` dict.
+		const row = { api: 'openai-completions', models: [{ id: 'v4', name: 'V4' }] };
+		const { call, state } = mount({
+			runtime: '0.3',
+			piAi: row,
+			piAiNs: 'dgx-row',
+			configurable: [{ provider: 'dgx', settingsNs: 'dgx-row', settingsPath: [], declared: true }],
+		});
+		const view = await call(LEVELS_ROUTE, { url: LEVELS_ROUTE + query });
+		assert.equal(view.body.shape, 'models');
+		assert.equal(view.body.writable, true);
+		const answer = await call(LEVELS_ROUTE, { url: LEVELS_ROUTE + query, method: 'POST', body: { efforts: DEFAULT_EFFORTS } });
+		assert.equal(answer.status, 200);
+		assert.deepEqual(state.mutations, [{
+			ns: 'dgx-row',
+			ops: [{ op: 'set', path: ['models'], value: [{ id: 'v4', name: 'V4', reasoningEfforts: DEFAULT_EFFORTS }] }],
+			revision: 7,
+		}]);
+	});
+
+	it('leaves another adapter\'s route alone even when it is configurable', async () => {
+		const { call } = mount({
+			runtime: '0.3',
+			piAi: DGX,
+			configurable: [{ provider: 'deepseek-official', settingsNs: 'deepseek-api-key', settingsPath: [] }],
+		});
+		const answer = await call(LEVELS_ROUTE, { url: LEVELS_ROUTE + '?provider=deepseek-official&model=v4-pro' });
+		assert.equal(answer.body.shape, null);
+		assert.equal(answer.body.writable, false);
+	});
+
 	it('refuses a query that names no model, and a body that declares nothing', async () => {
 		const { call } = mount({ piAi: DGX });
 		assert.equal((await call(LEVELS_ROUTE, { url: LEVELS_ROUTE + '?provider=dgx' })).status, 400);
 		assert.equal((await call(LEVELS_ROUTE, { url: LEVELS_ROUTE + query, method: 'POST', body: {} })).status, 400);
 		assert.equal((await call(LEVELS_ROUTE, { url: LEVELS_ROUTE + query, method: 'DELETE' })).status, 405);
+	});
+});
+
+describe('rebaseOps', () => {
+	const ops = [{ op: 'unset', path: ['providers', 'dgx', 'modelOverrides', 'v4', 'reasoningEfforts'] }];
+
+	it('leaves a dict route\'s edits as planned', () => {
+		assert.equal(rebaseOps({ row: false }, 'dgx', ops), ops);
+	});
+
+	it('strips the dict prefix for a provider row', () => {
+		assert.deepEqual(rebaseOps({ row: true }, 'dgx', ops), [{ op: 'unset', path: ['modelOverrides', 'v4', 'reasoningEfforts'] }]);
+	});
+
+	it('refuses an edit a row cannot express', () => {
+		assert.equal(rebaseOps({ row: true }, 'dgx', [{ op: 'unset', path: ['providers', 'dgx'] }]), undefined);
+		assert.equal(rebaseOps({ row: true }, 'dgx', [{ op: 'set', path: ['providers', 'other', 'models'], value: [] }]), undefined);
 	});
 });
