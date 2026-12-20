@@ -212,7 +212,7 @@ export function propsFor(overrides = {}) {
 	return {
 		sessionId: 's1',
 		t: (key) => key,
-		useSessions: (selector) => selector({ byId: { s1: { agentPreset: preset } } }),
+		useSessions: (selector) => selector({ byId: { s1: { projectionValues: { agentPreset: preset } } } }),
 		...overrides,
 	};
 }

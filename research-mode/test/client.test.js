@@ -65,10 +65,21 @@ describe('the width pill: outside its own preset', () => {
 		const instance = client.mount(client.Component, propsFor({ preset: 'default' }));
 		await settle();
 		assert.equal(client.requests.length, 0);
-		instance.setProps({ useSessions: (selector) => selector({ byId: { s1: { agentPreset: 'research' } } }) });
+		instance.setProps({ useSessions: (selector) => selector({ byId: { s1: { projectionValues: { agentPreset: 'research' } } } }) });
 		await settle();
 		assert.equal(client.requests.length, 1);
 		assert.equal(inputOf(instance).value, '3');
+	});
+
+	it('still finds the preset where dsh 0.2 kept it, on the session record itself', async () => {
+		const client = loadClient({ responses: [{ body: view(2) }] });
+		const instance = client.mount(
+			client.Component,
+			propsFor({ useSessions: (selector) => selector({ byId: { s1: { agentPreset: 'research' } } }) }),
+		);
+		await settle();
+		assert.equal(client.requests.length, 1);
+		assert.equal(inputOf(instance).value, '2');
 	});
 });
 

@@ -145,6 +145,19 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------- component
+    /**
+     * The session's agent preset id. dsh 0.3 moved it under `projectionValues`
+     * (what its own agent-preset chip reads); 0.2 kept it on the record itself.
+     * Reading only the old field leaves the control hidden in every session.
+     */
+    function presetOf(state, sessionId) {
+      const record = state && state.byId && state.byId[sessionId]
+      if (!record) return undefined
+      const values = record.projectionValues
+      if (values && typeof values.agentPreset === 'string') return values.agentPreset
+      return record.agentPreset
+    }
+
     /** Never-changing empty selector, so the hook call stays unconditional when the kit is absent. */
     const NO_SESSIONS = () => undefined
 
@@ -158,7 +171,7 @@ window.__ModuleLoader__.load({
       const { sessionId } = props
       const t = props.t || ((key) => key)
       const useSessions = props.useSessions || NO_SESSIONS
-      const preset = useSessions((state) => state && state.byId && state.byId[sessionId] && state.byId[sessionId].agentPreset)
+      const preset = useSessions((state) => presetOf(state, sessionId))
       const mine = preset === PRESET_ID
 
       // `text` is what the field shows; '' is the auto sentinel. A string rather
